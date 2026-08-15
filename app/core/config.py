@@ -9,5 +9,12 @@ class Settings:
         "DATABASE_URL", 
         "postgresql://postgres:password@localhost:5432/afyaroute"
     )
+    ORS_API_KEY: str = os.getenv("ORS_API_KEY", "")
+    NLP_PROVIDER: str = os.getenv("NLP_PROVIDER", "auto")
+    OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
+    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+    NLP_ALLOW_RULE_BASED_FALLBACK: bool = os.getenv("NLP_ALLOW_RULE_BASED_FALLBACK", "false").lower() in {"1", "true", "yes"}
 
 settings = Settings()

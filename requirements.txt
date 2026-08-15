@@ -1,0 +1,14 @@
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+sqlalchemy>=2.0,<3.0
+pydantic>=2.7,<3.0
+requests>=2.32,<3.0
+redis>=5.0,<6.0
+celery>=5.4,<6.0
+python-dotenv>=1.0,<2.0
+python-multipart>=0.0.9,<1.0
+geoalchemy2>=0.15,<1.0
+psycopg2-binary>=2.9,<3.0
+ortools>=9.10,<10.0
+africastalking>=1.2,<2.0
+urllib3>=2.2,<3.0

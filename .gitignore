@@ -1,6 +1,12 @@
 # Security
 .env
+.env.*
+!.env.example
 
 # Python environments and caches
 venv/
+.venv/
 __pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
