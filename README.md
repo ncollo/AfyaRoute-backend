@@ -60,8 +60,3 @@ If you also need the Celery worker, run it in a second terminal from the same fo
 
 The startup hook creates the required tables and ensures the `postgis` extension exists. If you are starting from scratch, make sure the target database exists before launching the app.
 
-## Notes
-
-- No API keys should be committed. Keep them in `.env` only.
-- The repository should ignore `.env` files, Python caches, and local virtual environments.
-- The backend currently assumes Redis and PostgreSQL are local unless you change the connection values in `.env` or the code.
