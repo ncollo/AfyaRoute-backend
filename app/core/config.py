@@ -16,5 +16,9 @@ class Settings:
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
     NLP_ALLOW_RULE_BASED_FALLBACK: bool = os.getenv("NLP_ALLOW_RULE_BASED_FALLBACK", "false").lower() in {"1", "true", "yes"}
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "afyaroute-dev-secret-change-me")
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "720"))
+    VRP_TIME_LIMIT_SECONDS: float = float(os.getenv("VRP_TIME_LIMIT_SECONDS", "5"))
 
 settings = Settings()
