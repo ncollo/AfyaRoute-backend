@@ -1,8 +1,20 @@
 from geoalchemy2 import Geometry
-from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Boolean
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Boolean, Index, func
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.core.database import Base
+
+
+class UserAccount(Base):
+    __tablename__ = "user_accounts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String, unique=True, index=True, nullable=False)
+    full_name = Column(String, nullable=False)
+    role = Column(String, nullable=False, default="viewer")
+    password_hash = Column(String, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 class CHVWorker(Base):
     __tablename__ = "chv_workers"
@@ -27,7 +39,11 @@ class PatientAlert(Base):
     longitude = Column(Float)
     urgency_score = Column(Integer)
     immobility_score = Column(Integer)
-    timestamp = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    who_category = Column(String, default="GREEN")
+    who_dhi_code = Column(String, default="2.4.1")
+    clinical_rationale = Column(String)
+    dispatch_status = Column(String, default="pending")
+    timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), server_default=func.now())
 
     # Foreign Key linking this specific alert to a registered CHV Worker
     chv_worker_id = Column(Integer, ForeignKey("chv_workers.id"), nullable=True)
@@ -35,8 +51,11 @@ class PatientAlert(Base):
     # Relationship back to the parent CHV
     chv = relationship("CHVWorker", back_populates="alerts")
     
-    # SRID 4326 is the EPSG code for standard WGS 84 GPS coordinates
     location = Column(Geometry(geometry_type='POINT', srid=4326))
+
+    __table_args__ = (
+        Index("idx_patient_alerts_location", "location", postgresql_using="gist"),
+    )
     
 class MobileClinic(Base):
     
@@ -47,6 +66,10 @@ class MobileClinic(Base):
     is_available = Column(Boolean, default=True)
     # The exact same spatial column type we used for the patient
     location = Column(Geometry(geometry_type='POINT', srid=4326))
+
+    __table_args__ = (
+        Index("idx_mobile_clinics_location", "location", postgresql_using="gist"),
+    )
 
 
 class IncomingSmsLock(Base):
