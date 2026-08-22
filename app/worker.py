@@ -1,5 +1,6 @@
 import os
 import random
+from datetime import datetime, timezone
 import requests
 import urllib3
 import africastalking
@@ -51,6 +52,7 @@ def process_incoming_sms(phone_number: str, raw_text: str):
         urgency = triage_data.get("urgency_score", 3)
         immobility = triage_data.get("immobility_score", 2)
         location_keyword = triage_data.get("location_keyword", "Garissa")
+        alignment = triage_data.get("clinical_alignment") or {}
         
         # Generate map coordinates dynamically using OpenRouteService
         coords = geocode_location_ors(location_keyword)
@@ -68,7 +70,12 @@ def process_incoming_sms(phone_number: str, raw_text: str):
             urgency_score=urgency,
             immobility_score=immobility,
             chv_worker_id=chv_id_fk,
-            location=spatial_point  # The new spatial insertion
+            location=spatial_point,
+            who_category=triage_data.get("who_category") or alignment.get("urgency_category"),
+            who_dhi_code=triage_data.get("who_dhi_code") or alignment.get("who_dhi_code"),
+            clinical_rationale=triage_data.get("clinical_rationale"),
+            dispatch_status="pending",
+            timestamp=datetime.now(timezone.utc),
         )  
         
         db.add(new_alert)
