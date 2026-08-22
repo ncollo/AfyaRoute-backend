@@ -1,7 +1,7 @@
 import time
 import random
 import requests
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 # Configuration
 API_ENDPOINT = "http://127.0.0.1:8000/api/patients" # Adjust if your FastAPI route is different
@@ -20,7 +20,8 @@ SMS_TEMPLATES = [
     "Elderly patient with severe chest pains, immobile."
 ]
 
-def generate_patient_payload():
+def generate_patient_payload(index: int = 0):
+    mins_ago = (index * 7) + random.randint(2, 8)
     return {
         "phone_number": f"+2547{random.randint(10000000, 99999999)}",
         "latitude": round(random.uniform(LAT_MIN, LAT_MAX), 5),
@@ -28,7 +29,7 @@ def generate_patient_payload():
         "urgency_score": random.randint(1, 5),
         "immobility_score": random.randint(1, 5),
         "raw_sms": random.choice(SMS_TEMPLATES),
-        "created_at": datetime.now(timezone.utc).isoformat()
+        "created_at": (datetime.now(timezone.utc) - timedelta(minutes=mins_ago)).isoformat()
     }
 
 def run_stress_test():
@@ -39,7 +40,7 @@ def run_stress_test():
     fail_count = 0
 
     for i in range(NUM_RECORDS):
-        payload = generate_patient_payload()
+        payload = generate_patient_payload(i)
         try:
             # We use a POST request so it triggers your FastAPI WebSocket broadcast naturally
             response = requests.post(API_ENDPOINT, json=payload)
