@@ -77,9 +77,13 @@ def seed_mobile_clinics(db: Session):
     STANDARD_CLINICS = [
         {"name": "Rover 01 - Garissa Referral Hub", "lng": 39.6469, "lat": -0.4569},
         {"name": "Rover 02 - Bura Fast Response Unit", "lng": 39.9500, "lat": -1.1333},
-        {"name": "Rover 03 - Fafi Medical Outreach", "lng": 40.0333, "lat": -0.0500},
+        {"name": "Rover 03 - Fafi Medical Outreach", "lng": 40.1800, "lat": -0.6200},
         {"name": "Rover 04 - Masalani Medevac Base", "lng": 40.1167, "lat": -1.6833},
     ]
+    standard_names = {c["name"] for c in STANDARD_CLINICS}
+    # Clean up obsolete legacy clinic rows (e.g. Alpha Rover, Bravo Rover, Charlie Rover)
+    db.query(MobileClinic).filter(~MobileClinic.name.in_(standard_names)).delete(synchronize_session=False)
+
     for c in STANDARD_CLINICS:
         existing = db.query(MobileClinic).filter(MobileClinic.name == c["name"]).first()
         if not existing:
@@ -90,51 +94,93 @@ def seed_mobile_clinics(db: Session):
                     location=make_point(c["lng"], c["lat"]),
                 )
             )
+        else:
+            existing.location = make_point(c["lng"], c["lat"])
+            existing.is_available = True
     db.commit()
+
+
+def seed_standard_cases(db: Session):
+    count = db.query(PatientAlert).count()
+    if count == 0:
+        sample_cases = [
+            # Garissa Region
+            {"phone": "+254712345678", "sms": "Dharura ya uzazi Garissa mjini karibu na hospitali", "lat": -0.4410, "lng": 39.6720, "urgency": 5, "immobility": 5, "region": "Garissa"},
+            {"phone": "+254722000111", "sms": "Mgonjwa ana homa kali sana na hawezi kusimama", "lat": -0.4780, "lng": 39.6310, "urgency": 4, "immobility": 3, "region": "Garissa"},
+            {"phone": "+254733444555", "sms": "Ajali ya pikipiki Garissa-Dadaab road, kuvunjika mguu", "lat": -0.4320, "lng": 39.6890, "urgency": 3, "immobility": 2, "region": "Garissa"},
+            # Bura Region
+            {"phone": "+254712345678", "sms": "Kuna mama anahitaji usaidizi wa dharura wa uzazi Bura", "lat": -1.1073, "lng": 39.9770, "urgency": 5, "immobility": 5, "region": "Bura"},
+            {"phone": "+254722000111", "sms": "Mgonjwa ameumwa na nyoka mwenye sumu Bura East", "lat": -1.1123, "lng": 39.9495, "urgency": 5, "immobility": 4, "region": "Bura"},
+            {"phone": "+254733444555", "sms": "Mtoto ana shida kubwa ya kupumua Chewele Bura", "lat": -1.1227, "lng": 39.9312, "urgency": 3, "immobility": 3, "region": "Bura"},
+            # Fafi Region
+            {"phone": "+254712345678", "sms": "Ajali mbaya sana hapa Fafi. Hakuna anayeweza kusonga.", "lat": -0.6191, "lng": 40.1933, "urgency": 5, "immobility": 5, "region": "Fafi"},
+            {"phone": "+254722000111", "sms": "Mgonjwa mahututi Fafi, anahitaji ambulance mara moja", "lat": -0.6184, "lng": 40.1801, "urgency": 4, "immobility": 4, "region": "Fafi"},
+            {"phone": "+254733444555", "sms": "Dharura ya mtoto mchanga Alinjugur Fafi", "lat": -0.6494, "lng": 40.2011, "urgency": 3, "immobility": 2, "region": "Fafi"},
+            # Masalani Region
+            {"phone": "+254712345678", "sms": "Mgonjwa anavuja damu nyingi Masalani South", "lat": -1.6620, "lng": 40.1280, "urgency": 5, "immobility": 5, "region": "Masalani"},
+            {"phone": "+254722000111", "sms": "Mtoto amepoteza fahamu baada ya kuhara Ijara Masalani", "lat": -1.7100, "lng": 40.0950, "urgency": 4, "immobility": 4, "region": "Masalani"},
+        ]
+        for c in sample_cases:
+            alignment = _clinical_alignment(c["urgency"], c["immobility"])
+            db.add(
+                PatientAlert(
+                    phone_number=c["phone"],
+                    raw_sms=c["sms"],
+                    latitude=c["lat"],
+                    longitude=c["lng"],
+                    urgency_score=c["urgency"],
+                    immobility_score=c["immobility"],
+                    location=make_point(c["lng"], c["lat"]),
+                    who_category=alignment["urgency_category"],
+                    who_dhi_code=alignment["who_dhi_code"],
+                    clinical_rationale=alignment["guideline"],
+                    dispatch_status="pending",
+                    timestamp=datetime.now(timezone.utc),
+                )
+            )
+        db.commit()
 
 
 def ensure_initial_routes(db: Session):
     try:
-        route_count = db.query(DispatchRoute).count()
-        alert_count = db.query(PatientAlert).count()
-        # If no routes or old sparse straight-line routes exist, regenerate full real-road circuits
-        if alert_count > 0:
-            clinics_db = db.query(
-                MobileClinic.id,
-                MobileClinic.name,
-                func.ST_Y(MobileClinic.location).label("lat"),
-                func.ST_X(MobileClinic.location).label("lng"),
-            ).filter(MobileClinic.is_available == True).all()
-            alerts_db = db.query(
-                PatientAlert.id,
-                PatientAlert.urgency_score,
-                PatientAlert.immobility_score,
-                func.ST_Y(PatientAlert.location).label("lat"),
-                func.ST_X(PatientAlert.location).label("lng"),
-            ).all()
-            if clinics_db and alerts_db:
-                clinics = [{"id": c.id, "name": c.name, "lat": c.lat, "lng": c.lng} for c in clinics_db]
-                alerts = [{"id": a.id, "urgency": a.urgency_score, "immobility": a.immobility_score, "lat": a.lat, "lng": a.lng} for a in alerts_db if a.lat and a.lng]
-                dispatcher = AfyaRouteDispatcher(clinics=clinics, alerts=alerts, w1=0.6, w2=0.3, w3=0.1)
-                assignments = dispatcher.solve()
-                if assignments:
-                    db.query(DispatchRoute).delete()
-                    for route in assignments:
-                        coords = route.get("coordinates", [])
-                        if len(coords) >= 2:
-                            served = route.get("served_alert_ids", [])
-                            db.add(
-                                DispatchRoute(
-                                    clinic_id=route["clinic_id"],
-                                    alert_id=route.get("primary_alert_id"),
-                                    served_alert_ids=json.dumps(served),
-                                    route_geometry=WKTElement(
-                                        "LINESTRING(" + ", ".join(f"{lng} {lat}" for lng, lat in coords) + ")",
-                                        srid=4326,
-                                    ),
-                                )
+        clinics_db = db.query(
+            MobileClinic.id,
+            MobileClinic.name,
+            func.ST_Y(MobileClinic.location).label("lat"),
+            func.ST_X(MobileClinic.location).label("lng"),
+        ).filter(MobileClinic.is_available == True).all()
+
+        alerts_db = db.query(
+            PatientAlert.id,
+            PatientAlert.urgency_score,
+            PatientAlert.immobility_score,
+            func.ST_Y(PatientAlert.location).label("lat"),
+            func.ST_X(PatientAlert.location).label("lng"),
+        ).all()
+
+        if clinics_db and alerts_db:
+            clinics = [{"id": c.id, "name": c.name, "lat": c.lat, "lng": c.lng} for c in clinics_db]
+            alerts = [{"id": a.id, "urgency": a.urgency_score, "immobility": a.immobility_score, "lat": a.lat, "lng": a.lng} for a in alerts_db if a.lat and a.lng]
+            dispatcher = AfyaRouteDispatcher(clinics=clinics, alerts=alerts, w1=0.6, w2=0.3, w3=0.1)
+            assignments = dispatcher.solve()
+            if assignments:
+                db.query(DispatchRoute).delete()
+                for route in assignments:
+                    coords = route.get("coordinates", [])
+                    if len(coords) >= 2:
+                        served = route.get("served_alert_ids", [])
+                        db.add(
+                            DispatchRoute(
+                                clinic_id=route["clinic_id"],
+                                alert_id=route.get("primary_alert_id"),
+                                served_alert_ids=json.dumps(served),
+                                route_geometry=WKTElement(
+                                    "LINESTRING(" + ", ".join(f"{lng} {lat}" for lng, lat in coords) + ")",
+                                    srid=4326,
+                                ),
                             )
-                    db.commit()
+                        )
+                db.commit()
     except Exception as e:
         print(f"Route bootstrap notice: {e}")
         db.rollback()
@@ -190,6 +236,7 @@ def initialize_schema_and_settings():
             print("⚙️ System weights initialized to default values (0.6, 0.3, 0.1)")
         seed_demo_users(db)
         seed_mobile_clinics(db)
+        seed_standard_cases(db)
         ensure_initial_routes(db)
     finally:
         db.close()
