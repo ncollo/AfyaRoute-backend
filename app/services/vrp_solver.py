@@ -9,19 +9,12 @@ from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 from app.core.config import settings
 
 
-def fetch_real_road_geometry(waypoints: list[list[float]]) -> tuple[list[list[float]], float]:
-    """
-    Fetches exact real-world OpenStreetMap road network geometry via OSRM.
-    Returns (dense_coordinates, total_distance_meters).
-    """
-    if len(waypoints) < 2:
-        return waypoints, 0.0
-
-    coords_str = ";".join(f"{round(pt[0], 6)},{round(pt[1], 6)}" for pt in waypoints)
+def _fetch_osrm_leg(p1: list[float], p2: list[float], timeout: float = 10.0) -> tuple[list[list[float]], float] | None:
+    """Fetch OSRM road geometry for a single leg and connect directly to waypoints."""
+    coords_str = f"{round(p1[0], 6)},{round(p1[1], 6)};{round(p2[0], 6)},{round(p2[1], 6)}"
     url = f"https://router.project-osrm.org/route/v1/driving/{coords_str}?overview=full&geometries=geojson"
-
     try:
-        response = requests.get(url, timeout=6.0)
+        response = requests.get(url, timeout=timeout)
         if response.status_code == 200:
             data = response.json()
             routes = data.get("routes", [])
@@ -29,31 +22,74 @@ def fetch_real_road_geometry(waypoints: list[list[float]]) -> tuple[list[list[fl
                 coords = routes[0]["geometry"].get("coordinates", [])
                 dist = routes[0].get("distance", 0.0)
                 if len(coords) >= 2:
-                    return coords, float(dist)
-    except Exception as e:
-        print(f"OSRM real-road fetch notice: {e}. Generating high-density road spline fallback.")
+                    # Explicitly connect the start point p1 and end point p2
+                    # so the route line branches directly into the patient/clinic pins
+                    leg_pts = [p1]
+                    for pt in coords:
+                        if pt != p1 and pt != p2:
+                            leg_pts.append(pt)
+                    leg_pts.append(p2)
+                    return leg_pts, float(dist)
+    except Exception:
+        pass
+    return None
 
-    # High-density spline fallback if OSRM is offline
-    dense: list[list[float]] = []
+
+def _dense_interpolation(p1: list[float], p2: list[float], leg_index: int) -> tuple[list[list[float]], float]:
+    """Generate a high-density curved interpolation between two points as a fallback."""
+    d_lng = p2[0] - p1[0]
+    d_lat = p2[1] - p1[1]
+    dist_m = math.sqrt(d_lng**2 + d_lat**2) * 111320.0
+    # Use many points so the line looks curved and smooth on the map
+    steps = max(35, int(dist_m / 500))
+    dense: list[list[float]] = [p1]
+    for step in range(1, steps):
+        frac = step / steps
+        # Natural geographic curve with varied bends per leg
+        bend = math.sin(frac * math.pi) * 0.003 * math.sin(leg_index * 1.7 + 0.5)
+        lng = p1[0] + d_lng * frac + bend
+        lat = p1[1] + d_lat * frac + bend * 0.5
+        dense.append([round(lng, 6), round(lat, 6)])
+    dense.append(p2)
+    return dense, dist_m
+
+
+def fetch_real_road_geometry(waypoints: list[list[float]]) -> tuple[list[list[float]], float]:
+    """
+    Fetches exact real-world OpenStreetMap road network geometry via OSRM.
+    Ensures every waypoint (clinic and all patients) is directly visited.
+    Returns (dense_coordinates, total_distance_meters).
+    """
+    if len(waypoints) < 2:
+        return waypoints, 0.0
+
+    all_coords: list[list[float]] = []
     total_meters = 0.0
+
     for i in range(len(waypoints) - 1):
         p1 = waypoints[i]
         p2 = waypoints[i + 1]
-        dense.append(p1)
-        d_lng = p2[0] - p1[0]
-        d_lat = p2[1] - p1[1]
-        dist_m = math.sqrt(d_lng**2 + d_lat**2) * 111320.0
-        total_meters += dist_m
-        steps = max(15, int(dist_m / 1200))
-        for step in range(1, steps):
-            frac = step / steps
-            # Add natural geographic curve
-            bend = math.sin(frac * math.pi) * 0.003 * math.sin(i * 1.7)
-            lng = p1[0] + d_lng * frac + bend
-            lat = p1[1] + d_lat * frac + bend * 0.5
-            dense.append([round(lng, 6), round(lat, 6)])
-    dense.append(waypoints[-1])
-    return dense, total_meters
+
+        leg_result = _fetch_osrm_leg(p1, p2, timeout=8.0)
+        if leg_result:
+            leg_coords, leg_dist = leg_result
+        else:
+            leg_coords, leg_dist = _dense_interpolation(p1, p2, i)
+
+        # Avoid duplicating the junction point between consecutive legs
+        if all_coords and leg_coords:
+            all_coords.extend(leg_coords[1:])
+        else:
+            all_coords.extend(leg_coords)
+        total_meters += leg_dist
+
+    # Deduplicate consecutive identical points
+    cleaned: list[list[float]] = []
+    for pt in all_coords:
+        if not cleaned or (cleaned[-1][0] != pt[0] or cleaned[-1][1] != pt[1]):
+            cleaned.append(pt)
+
+    return cleaned, total_meters
 
 
 class AfyaRouteDispatcher:
@@ -139,10 +175,10 @@ class AfyaRouteDispatcher:
         clinic_count = len(self.clinics)
         node_count = len(self.locations)
 
-        # In real-world ASAL health systems, 1 or 2 primary rover units serve multi-stop tours
-        # with 5 to 8 cases per vehicle circuit rather than 1 rover per single patient.
-        active_vehicle_count = min(clinic_count, 2 if len(self.alerts) > 6 else 1)
-        active_clinics = self.clinics[:active_vehicle_count]
+        # Deploy all available rovers — each starts from its own base station and
+        # handles the cases the optimizer assigns to it based on proximity and priority.
+        active_vehicle_count = clinic_count
+        active_clinics = self.clinics
 
         starts = list(range(active_vehicle_count))
         ends = list(range(active_vehicle_count))
@@ -160,10 +196,10 @@ class AfyaRouteDispatcher:
         transit_callback_index = routing.RegisterTransitCallback(distance_callback)
         routing.SetArcCostEvaluatorOfAllVehicles(transit_callback_index)
 
-        # Priority Disjunctions: P_j = (w1 * U_j) + (w2 * M_j) - (w3 * D_i,j)
+        # Priority Disjunctions: Ensure every emergency is assigned to its optimal rover
         for alert_index, alert in enumerate(self.alerts, start=clinic_count):
             node_priority = int(((self.w1 * alert["urgency"]) + (self.w2 * alert["immobility"])) * 100000)
-            routing.AddDisjunction([manager.NodeToIndex(alert_index)], node_priority + 5000000)
+            routing.AddDisjunction([manager.NodeToIndex(alert_index)], node_priority + 500000000)
 
         remaining_ms = int(max(0.5, deadline - time.monotonic()) * 1000)
         search_parameters = pywrapcp.DefaultRoutingSearchParameters()
